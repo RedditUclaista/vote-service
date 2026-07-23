@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,8 +20,9 @@ var (
 )
 
 type VoteUseCase interface {
-	CastVote(ctx context.Context, userID, targetID, targetType, role string, voteValue int16) error
+	CastVote(ctx context.Context, userID, targetID, targetType, role string, voteValue int16, authorID string) error
 	RemoveVote(ctx context.Context, userID, targetID, targetType string) error
+	GetUserVotesBatch(ctx context.Context, userID string, targetIDs []string) (map[string]int16, error)
 }
 
 type voteUseCase struct {
@@ -31,13 +34,14 @@ func NewVoteUseCase(repo database.VoteRepository) VoteUseCase {
 }
 
 func parseTargetType(targetType string) (entities.TargetType, error) {
-	if targetType == "POST" || targetType == "COMMENT" {
-		return entities.TargetType(targetType), nil
+	upper := strings.ToUpper(targetType)
+	if upper == "POST" || upper == "COMMENT" {
+		return entities.TargetType(upper), nil
 	}
 	return "", ErrInvalidTargetType
 }
 
-func (u *voteUseCase) CastVote(ctx context.Context, userID, targetID, targetType, role string, voteValue int16) error {
+func (u *voteUseCase) CastVote(ctx context.Context, userID, targetID, targetType, role string, voteValue int16, authorID string) error {
 	tt, err := parseTargetType(targetType)
 	if err != nil {
 		return err
@@ -56,6 +60,8 @@ func (u *voteUseCase) CastVote(ctx context.Context, userID, targetID, targetType
 	if err != nil {
 		return err
 	}
+	
+	aID, _ := uuid.Parse(authorID) // might be empty
 
 	var karma int16
 	if role == "TEACHER" {
@@ -81,18 +87,24 @@ func (u *voteUseCase) CastVote(ctx context.Context, userID, targetID, targetType
 	payloadStruct := dto.VotePayload{
 		UserID:     uID,
 		TargetID:   tID,
+		AuthorID:   aID,
 		TargetType: targetType,
 		VoteValue:  voteValue,
 		Karma:      karma,
 	}
 	payloadBytes, _ := json.Marshal(payloadStruct)
 
+	eventType := entities.EventTypeUpvoteCast
+	if voteValue == -1 {
+		eventType = entities.EventTypeDownvoteCast
+	}
+
 	eventID := uuid.New()
 	event := entities.OutboxEvent{
 		ID:            eventID,
-		AggregateType: targetType,
+		AggregateType: fmt.Sprintf("%s_%s", targetType, eventType),
 		AggregateID:   tID,
-		EventType:     entities.EventTypeVoteCast,
+		EventType:     eventType,
 		Payload:       payloadBytes,
 		Status:        entities.OutboxStatusPending,
 		CreatedAt:     now,
@@ -129,7 +141,7 @@ func (u *voteUseCase) RemoveVote(ctx context.Context, userID, targetID, targetTy
 	eventID := uuid.New()
 	event := entities.OutboxEvent{
 		ID:            eventID,
-		AggregateType: targetType,
+		AggregateType: fmt.Sprintf("%s_%s", targetType, entities.EventTypeVoteRemoved),
 		AggregateID:   tID,
 		EventType:     entities.EventTypeVoteRemoved,
 		Payload:       payloadBytes,
@@ -138,4 +150,23 @@ func (u *voteUseCase) RemoveVote(ctx context.Context, userID, targetID, targetTy
 	}
 
 	return u.repo.RemoveVote(ctx, userID, targetID, tt, event)
+}
+
+func (u *voteUseCase) GetUserVotesBatch(ctx context.Context, userID string, targetIDs []string) (map[string]int16, error) {
+	if len(targetIDs) == 0 {
+		return map[string]int16{}, nil
+	}
+	uID, err := uuid.Parse(userID)
+	if err != nil {
+		return nil, err
+	}
+	
+	var parsedIDs []uuid.UUID
+	for _, idStr := range targetIDs {
+		if id, err := uuid.Parse(idStr); err == nil {
+			parsedIDs = append(parsedIDs, id)
+		}
+	}
+	
+	return u.repo.GetUserVotesBatch(ctx, uID, parsedIDs)
 }

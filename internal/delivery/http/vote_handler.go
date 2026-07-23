@@ -18,6 +18,7 @@ func NewVoteHandler(e *echo.Echo, useCase usecases.VoteUseCase) {
 	api := e.Group("/api/v1/votes")
 	api.PUT("/:target_type/:target_id", handler.CastVote)
 	api.DELETE("/:target_type/:target_id", handler.RemoveVote)
+	api.POST("/batch", handler.GetBatchVotes)
 }
 
 func (h *VoteHandler) CastVote(c *echo.Context) error {
@@ -35,7 +36,7 @@ func (h *VoteHandler) CastVote(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 	}
 
-	err := h.useCase.CastVote(c.Request().Context(), userID, targetID, targetType, userRole, req.Vote)
+	err := h.useCase.CastVote(c.Request().Context(), userID, targetID, targetType, userRole, req.Vote, req.AuthorID)
 	if err != nil {
 		if err == usecases.ErrInvalidTargetType || err == usecases.ErrInvalidVoteValue {
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -64,4 +65,25 @@ func (h *VoteHandler) RemoveVote(c *echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, map[string]string{"message": "vote removed successfully"})
+}
+
+func (h *VoteHandler) GetBatchVotes(c *echo.Context) error {
+	userID := c.Request().Header.Get("X-User-Id")
+	if userID == "" {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "missing user id"})
+	}
+
+	var req struct {
+		TargetIDs []string `json:"target_ids"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+	}
+
+	votes, err := h.useCase.GetUserVotesBatch(c.Request().Context(), userID, req.TargetIDs)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]interface{}{"votes": votes})
 }

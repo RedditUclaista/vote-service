@@ -10,8 +10,10 @@ import (
 type EventType string
 
 const (
-	EventTypeVoteCast    EventType = "VOTE_CAST"
-	EventTypeVoteRemoved EventType = "VOTE_REMOVED"
+	EventTypeVoteCast       EventType = "VOTE_CAST"
+	EventTypeUpvoteCast     EventType = "UPVOTE_CAST"
+	EventTypeDownvoteCast   EventType = "DOWNVOTE_CAST"
+	EventTypeVoteRemoved    EventType = "VOTE_REMOVED"
 )
 
 type OutboxStatus string
